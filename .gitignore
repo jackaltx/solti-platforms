@@ -55,3 +55,4 @@ inventory/*-vm.yml
 
 # Developer architecture notes — stay local, not shipped
 CLAUDE.md
+.ansible/
