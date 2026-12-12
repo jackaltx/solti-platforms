@@ -1,9 +1,14 @@
 ---
-# Find latest template in the distribution's VMID range
+# Find the latest template for a distribution
+#
+# All templates share one VMID range (template_vmid_base .. +999, see
+# calculate_vmid.yml), so the range alone does not identify a distribution.
+# Match on the distribution's template_name (from vars/<distribution>.yml);
+# the highest VMID with that name is the latest.
 #
 # Input variables (required):
 #   template_distribution: Distribution name (rocky9, debian12, rocky10)
-#                         This loads the vars file which defines template_vmid_base
+#                         This loads the vars file which defines template_name
 #
 # Output variables:
 #   latest_template_vmid: VMID of the latest template in range
@@ -44,6 +49,7 @@
          | selectattr('vmid', 'defined')
          | selectattr('vmid', '>=', vmid_range_start | int)
          | selectattr('vmid', '<=', vmid_range_end | int)
+         | selectattr('name', 'equalto', template_name)
          | sort(attribute='vmid', reverse=true)
          | list }}
 
@@ -58,7 +64,7 @@
 
 - name: Fail if no templates found in range
   ansible.builtin.fail:
-    msg: "No templates found in range {{ vmid_range_start }}-{{ vmid_range_end }} for {{ template_distribution }}"
+    msg: "No template named {{ template_name }} in range {{ vmid_range_start }}-{{ vmid_range_end }} for {{ template_distribution }}"
   when: templates_in_range | length == 0
 
 - name: Set latest template facts
