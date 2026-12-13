@@ -10,6 +10,9 @@
 #   template_distribution: Distribution name (rocky9, debian12, rocky10)
 #                         This loads the vars file which defines template_name
 #
+# Optional:
+#   template_node: Proxmox node whose templates to search (default: this node)
+#
 # Output variables:
 #   latest_template_vmid: VMID of the latest template in range
 #   latest_template_name: Name of the latest template
@@ -36,6 +39,13 @@
   ansible.builtin.set_fact:
     vm_list: "{{ vm_list_raw.stdout | from_json }}"
 
+# In a cluster /cluster/resources lists every node's VMs, but a template on another
+# node's local storage can't be cloned here. The Proxmox node name is the short hostname.
+- name: Get this Proxmox node's name
+  ansible.builtin.command: hostname -s
+  register: proxmox_node_name
+  changed_when: false
+
 - name: Set VMID range from template_vmid_base
   ansible.builtin.set_fact:
     vmid_range_start: "{{ template_vmid_base }}"
@@ -46,6 +56,7 @@
     templates_in_range: >-
       {{ vm_list
          | selectattr('template', 'equalto', 1)
+         | selectattr('node', 'equalto', template_node | default(proxmox_node_name.stdout))
          | selectattr('vmid', 'defined')
          | selectattr('vmid', '>=', vmid_range_start | int)
          | selectattr('vmid', '<=', vmid_range_end | int)
