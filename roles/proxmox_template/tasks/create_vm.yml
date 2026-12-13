@@ -8,7 +8,7 @@
     --name {{ template_name }}
     --ostype {{ template_os_type }}
     --memory {{ template_memory }}
-    --balloon {{ template_balloon }}
+    {{ ('--balloon ' ~ template_balloon) if template_balloon is defined else '' }}
     --agent {{ template_qemu_agent }}
     --bios {{ template_bios }}
     --machine {{ template_machine }}

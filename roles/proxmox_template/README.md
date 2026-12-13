@@ -51,7 +51,7 @@ proxmox_bridge: vmbr0         # Network bridge
 
 ```yaml
 template_memory: 4096         # RAM in MB
-template_balloon: 1           # Memory balloon
+# template_balloon: unset      # minimum MiB clones may shrink to; unset = fixed memory (0 = no balloon device)
 template_cores: 4             # CPU cores
 template_cpu_type: host       # CPU type
 template_numa: 1              # NUMA

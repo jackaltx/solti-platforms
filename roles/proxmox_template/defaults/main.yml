@@ -17,7 +17,11 @@ proxmox_bridge: vmbr0
 
 # VM hardware configuration
 template_memory: 8192
-template_balloon: 1
+# template_balloon: unset on purpose. Proxmox then treats the minimum as `memory`
+# (balloon device present for stats, nothing reclaimed). Any value N is the MINIMUM in
+# MiB the host may shrink clones to (0 = no balloon device); the old default 1 let
+# clones shrink to 1 MiB and OOM at boot. Set per VM, not per template.
+# template_balloon: 0
 template_cores: 4
 template_cpu_type: host
 template_numa: 1
