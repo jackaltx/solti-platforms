@@ -51,15 +51,18 @@
     vmid_range_start: "{{ template_vmid_base }}"
     vmid_range_end: "{{ template_vmid_base | int + 999 }}"
 
+# A VM being created (e.g. a parallel clone) is listed without 'template'/'name'.
 - name: Find existing templates in VMID range
   ansible.builtin.set_fact:
     templates_in_range: >-
       {{ vm_list
+         | selectattr('template', 'defined')
          | selectattr('template', 'equalto', 1)
          | selectattr('node', 'equalto', template_node | default(proxmox_node_name.stdout))
          | selectattr('vmid', 'defined')
          | selectattr('vmid', '>=', vmid_range_start | int)
          | selectattr('vmid', '<=', vmid_range_end | int)
+         | selectattr('name', 'defined')
          | selectattr('name', 'equalto', template_name)
          | sort(attribute='vmid', reverse=true)
          | list }}
