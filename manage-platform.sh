@@ -99,10 +99,8 @@ discover_templates() {
         done
     fi
 
-    # Return sorted array
-    mapfile -t templates < <(sort <<<"${templates[*]}")
-
-    echo "${templates[@]}"
+    # One name per line, sorted (callers read it with mapfile)
+    ((${#templates[@]})) && printf '%s\n' "${templates[@]}" | sort
 }
 
 # Distribution list for --all-distros (dynamically discovered)
@@ -371,6 +369,19 @@ while [[ $# -gt 0 ]]; do
         --all-distros)
             ALL_DISTROS_MODE=true
             shift
+            ;;
+        # Also accept -h/-t/-i after <platform> <action> (getopts stops at the first positional)
+        -h|-t|-i)
+            if [[ $# -lt 2 ]]; then
+                echo "Option $1 requires an argument." >&2
+                usage
+            fi
+            case "$1" in
+                -h) HOST="$2" ;;
+                -t) TEMPLATE="$2" ;;
+                -i) EXTRA_INVENTORY="$2" ;;
+            esac
+            shift 2
             ;;
         *)
             EXTRA_ARGS+=("$1")
