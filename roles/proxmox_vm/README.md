@@ -27,10 +27,17 @@ vm_vmid: 500                # Target VMID (100-8999 recommended)
 
 ```yaml
 vm_state: create            # State: create or verify
-vm_disk_size: "20G"         # Boot disk size
+vm_disk_size: "20G"         # Boot disk; grows the template's disk only when larger (never shrinks)
 vm_memory: 4096             # RAM in MB
 vm_cores: 4                 # CPU cores
-vm_ip_config: "ip=dhcp"     # Cloud-init network config
+vm_balloon: 0               # Proxmox balloon = minimum memory; 0 turns ballooning off
+vm_onboot: false            # Start with the Proxmox node (true for long-lived VMs)
+vm_start: false             # Start after create; waits for SSH when the IP is static
+vm_ip_config: "ip=dhcp"     # Cloud-init ipconfig0, e.g. "ip=192.168.55.14/24,gw=192.168.55.1"
+vm_nameserver: ""           # Cloud-init DNS server(s); empty = DHCP / template
+vm_searchdomain: ""         # Cloud-init search domain
+vm_bridge: vmbr0            # Bridge, or an SDN vnet (e.g. LavCV55)
+vm_vlan_tag: ""             # VLAN tag on a VLAN-aware bridge; empty for an SDN vnet
 vm_ansible_user: lavender   # SSH user for cloud-init
 vm_ssh_key_file: "~/.ssh/id_ed25519.pub"  # SSH key to inject
 vm_linked_clone: true       # Use linked clone (faster, less space)
@@ -92,11 +99,12 @@ Clones VM from template 8001, resizes disk, configures cloud-init.
 Steps:
 1. Verify template 8001 exists
 2. Check VMID not in use
-3. Clone template (linked clone by default)
-4. Extract boot disk name
-5. Resize disk to specified size
-6. Configure cloud-init (user, SSH key, network)
-7. Display creation summary
+3. Clone template (linked by default; a full clone goes to `vm_storage`)
+4. Grow the boot disk when `vm_disk_size` is larger than the template's
+5. Set memory, cores, balloon, onboot
+6. Configure cloud-init (user, SSH key, password), net0 (bridge, VLAN tag), ipconfig0, DNS
+7. Optionally start the VM and wait for SSH
+8. Display creation summary
 
 ### verify
 

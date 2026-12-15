@@ -36,9 +36,12 @@
 
 # This is where the cloing work is done
 
-- name: Clone template {{ vm_template_vmid }} to VM {{ vm_vmid }} (linked clone)
+- name: Clone template {{ vm_template_vmid }} to VM {{ vm_vmid }} ({{ 'linked' if vm_linked_clone else 'full' }} clone)
   ansible.builtin.command:
-    cmd: "qm clone {{ vm_template_vmid }} {{ vm_vmid }} --name {{ vm_name }} --full {{ '1' if not vm_linked_clone else '0' }}"
+    cmd: >-
+      qm clone {{ vm_template_vmid }} {{ vm_vmid }} --name {{ vm_name }}
+      --full {{ '0' if vm_linked_clone else '1' }}
+      {{ '' if vm_linked_clone else '--storage ' ~ vm_storage }}
   register: clone_result
   changed_when: clone_result.rc == 0
 
@@ -52,13 +55,25 @@
   ansible.builtin.set_fact:
     boot_disk: "{{ vm_config_raw.stdout_lines | select('match', '^boot:.*') | first | regex_search('order=([^,;]+)', '\\1') | first }}"
 
-# CLAUDE:  you cannot shrink, only grow!
+- name: Read the boot disk's current size
+  ansible.builtin.set_fact:
+    boot_disk_size: "{{ vm_config_raw.stdout_lines | select('match', '^' ~ boot_disk ~ ':') | first | regex_search('size=([0-9]+[KMGT]?)', '\\1') | first }}"
 
-# - name: Resize boot disk to {{ vm_disk_size }}
-#   ansible.builtin.command:
-#     cmd: "qm disk resize {{ vm_vmid }} {{ boot_disk }} {{ vm_disk_size }}"
-#   register: resize_result
-#   changed_when: resize_result.rc == 0
+# A disk can only grow: resize when vm_disk_size is larger, otherwise keep the template's size
+- name: Grow boot disk {{ boot_disk }} from {{ boot_disk_size }} to {{ vm_disk_size }}
+  ansible.builtin.command:
+    cmd: "qm disk resize {{ vm_vmid }} {{ boot_disk }} {{ vm_disk_size }}"
+  register: resize_result
+  changed_when: resize_result.rc == 0
+  when: (vm_disk_size | ansible.builtin.human_to_bytes) > (boot_disk_size | ansible.builtin.human_to_bytes)
+
+- name: Set CPU, memory, ballooning and start-on-boot
+  ansible.builtin.command:
+    cmd: >-
+      qm set {{ vm_vmid }} --memory {{ vm_memory }} --cores {{ vm_cores }}
+      --balloon {{ vm_balloon }} --onboot {{ '1' if vm_onboot | bool else '0' }}
+  register: hw_result
+  changed_when: hw_result.rc == 0
 
 # CLAUDE: Guest agent pre-installed in template via virt-customize
 # No cicustom needed - agent baked into base image
@@ -80,11 +95,20 @@
   changed_when: cloudinit_result.rc == 0
   no_log: true
 
-- name: Set network bridge to {{ vm_bridge }}
+- name: Set network bridge to {{ vm_bridge }}{{ ' (VLAN ' ~ vm_vlan_tag ~ ')' if vm_vlan_tag else '' }}
   ansible.builtin.command:
-    cmd: "qm set {{ vm_vmid }} --net0 virtio,bridge={{ vm_bridge }},mtu=1"
+    cmd: "qm set {{ vm_vmid }} --net0 virtio,bridge={{ vm_bridge }}{{ ',tag=' ~ vm_vlan_tag if vm_vlan_tag else '' }},mtu=1"
   register: net_result
   changed_when: net_result.rc == 0
+
+- name: Set cloud-init network ({{ vm_ip_config }})
+  ansible.builtin.command:
+    cmd: >-
+      qm set {{ vm_vmid }} --ipconfig0 {{ vm_ip_config }}
+      {{ '--nameserver ' ~ vm_nameserver if vm_nameserver else '' }}
+      {{ '--searchdomain ' ~ vm_searchdomain if vm_searchdomain else '' }}
+  register: ipconfig_result
+  changed_when: ipconfig_result.rc == 0
 
 - name: Remove temporary SSH key file
   ansible.builtin.file:
@@ -97,9 +121,23 @@
   register: vm_config_final
   changed_when: false
 
-- name: vm_config_final?
-  ansible.builtin.debug:
-    var: vm_config_final
+- name: Start VM {{ vm_vmid }}
+  ansible.builtin.command:
+    cmd: "qm start {{ vm_vmid }}"
+  register: start_result
+  changed_when: start_result.rc == 0
+  when: vm_start | bool
+
+- name: Wait for SSH on {{ vm_static_ip }}
+  ansible.builtin.wait_for:
+    host: "{{ vm_static_ip }}"
+    port: 22
+    timeout: "{{ vm_ssh_timeout }}"
+  delegate_to: localhost
+  become: false
+  vars:
+    vm_static_ip: "{{ vm_ip_config | regex_search('ip=([0-9.]+)', '\\1') | first }}"
+  when: vm_start | bool and vm_ip_config is search('ip=[0-9]')
 
 # CLAUDE: this feeds back my input...may not be real
 #  Think: 'as designed' vs 'as built'
@@ -110,10 +148,11 @@
       - "✓ VM created successfully"
       - "  Template VMID: {{ vm_template_vmid }}"
       - "  New VM: {{ vm_name }} (VMID {{ vm_vmid }})"
-      - "  Disk: {{ boot_disk }} ({{ vm_disk_size }})"
+      - "  Disk: {{ boot_disk }} ({{ vm_disk_size if resize_result is changed else boot_disk_size }})"
+      - "  CPU / memory: {{ vm_cores }} cores, {{ vm_memory }} MB (balloon {{ vm_balloon }}), onboot {{ vm_onboot }}"
       - "  Clone type: {{ 'Full' if not vm_linked_clone else 'Linked' }}"
       - "  Cloud-init user: {{ vm_ansible_user }} (password: {{ 'set' if vm_ansible_password else 'not set' }})"
-      - "  Bridge: {{ vm_bridge }}"
+      - "  Bridge: {{ vm_bridge }}{{ ' tag ' ~ vm_vlan_tag if vm_vlan_tag else '' }}"
       - "  Network: {{ vm_ip_config }}"
       - ""
-      - "To start the VM: qm start {{ vm_vmid }}"
+      - "{{ 'Started' if vm_start | bool else 'To start the VM: qm start ' ~ vm_vmid }}"

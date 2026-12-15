@@ -6,12 +6,20 @@
 vm_state: create  # create, verify (future: start, stop, shutdown, remove)
 
 # VM Configuration
-vm_disk_size: "20G"  # Boot disk size
+vm_disk_size: "20G"  # Boot disk size; grows the template's disk only when larger (never shrinks)
 vm_memory: 4096      # RAM in MB
 vm_cores: 4          # CPU cores
+vm_balloon: 0        # Proxmox balloon = MINIMUM memory in MB; 0 turns ballooning off (a template's
+                     # balloon: 1 let clones shrink to 1 MiB and OOM at boot)
+vm_onboot: false     # start the VM when the Proxmox node boots (true for long-lived VMs)
+vm_start: false      # start the VM after create (and wait for SSH when vm_ip_config is static)
+vm_ssh_timeout: 300  # seconds to wait for SSH after start
 
 # Network Configuration
-vm_ip_config: "ip=dhcp"  # Cloud-init network config
+vm_ip_config: "ip=dhcp"  # Cloud-init ipconfig0, e.g. "ip=192.168.55.14/24,gw=192.168.55.1"
+vm_nameserver: ""        # Cloud-init DNS server(s), space-separated; empty = from DHCP / template
+vm_searchdomain: ""      # Cloud-init search domain; empty = from DHCP / template
+vm_vlan_tag: ""          # VLAN tag on net0 for a VLAN-aware bridge; empty for an SDN vnet bridge (e.g. LavCV55)
 
 # Cloud-init Configuration
 vm_ansible_user: lavender                                          # SSH user for cloud-init
