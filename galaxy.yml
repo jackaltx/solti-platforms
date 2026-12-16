@@ -19,4 +19,5 @@ documentation: http://docs.jackaltx.com
 homepage: http://github.com/jackaltx/solti-platforms
 issues: http://github.com/jackaltx/solti-platforms/issue/tracker
 
-build_ignore: []
+build_ignore:
+  - "CLAUDE.md"   # symlink to the private copy in the workspace root (collection-docs/)
