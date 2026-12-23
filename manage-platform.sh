@@ -117,6 +117,8 @@ usage() {
     echo "  -h HOST          - Target specific host from inventory (REQUIRED for proxmox operations)"
     echo "  -t TEMPLATE      - Template name (for proxmox_template platform)"
     echo "  -i INVENTORY     - Additional inventory file (vars layered on top of default inventory)"
+    echo "  -y               - Unattended: no confirmation; without ~/.secrets/lavender.pass, sudo"
+    echo "                     must be passwordless (no -K prompt). For recipes and other callers."
     echo ""
     echo "Platforms and Actions:"
     for platform in "${SUPPORTED_PLATFORMS[@]}"; do
@@ -263,11 +265,13 @@ execute_playbook() {
     echo "----------------"
     echo ""
 
-    # Ask for confirmation
-    read -r -p "Execute this playbook? [Y/n]: " confirm
-    if [[ "$confirm" =~ ^[Nn] ]]; then
-        echo "Operation cancelled"
-        exit 0
+    # Ask for confirmation (skipped with -y)
+    if [[ "$ASSUME_YES" != "true" ]]; then
+        read -r -p "Execute this playbook? [Y/n]: " confirm
+        if [[ "$confirm" =~ ^[Nn] ]]; then
+            echo "Operation cancelled"
+            exit 0
+        fi
     fi
 
     # Build inventory args — always use default, layer extra on top if provided
@@ -277,10 +281,11 @@ execute_playbook() {
     fi
 
     # Build sudo args — use password file if available, otherwise interactive -K
+    # (-y without a password file: sudo must be passwordless, e.g. nuc11)
     local sudo_args=()
     if [[ -f "${HOME}/.secrets/lavender.pass" ]]; then
         sudo_args=("--become-password-file" "${HOME}/.secrets/lavender.pass")
-    else
+    elif [[ "$ASSUME_YES" != "true" ]]; then
         sudo_args=("-K")
     fi
 
@@ -309,7 +314,8 @@ execute_playbook() {
 
 # Parse command line arguments
 TEMPLATE=""
-while getopts "h:t:i:" opt; do
+ASSUME_YES=false
+while getopts "h:t:i:y" opt; do
     case ${opt} in
         h)
             HOST=$OPTARG
@@ -319,6 +325,9 @@ while getopts "h:t:i:" opt; do
             ;;
         i)
             EXTRA_INVENTORY=$OPTARG
+            ;;
+        y)
+            ASSUME_YES=true
             ;;
         \?)
             echo "Invalid option: -$OPTARG" >&2
@@ -368,6 +377,10 @@ while [[ $# -gt 0 ]]; do
     case "$1" in
         --all-distros)
             ALL_DISTROS_MODE=true
+            shift
+            ;;
+        -y)
+            ASSUME_YES=true
             shift
             ;;
         # Also accept -h/-t/-i after <platform> <action> (getopts stops at the first positional)
