@@ -1,0 +1,44 @@
+---
+# linode_instance: one Linode with its Cloud Firewall and (optionally) its DNS records.
+# Runs on the controller (hosts: localhost); every task talks to the Linode API.
+
+instance_state: present            # present | absent (manage-platform.sh: create | remove)
+
+# ── the instance ──────────────────────────────────────────────────────
+linode_label: ""                   # required; unique on the account
+linode_region: us-central
+linode_type: g6-nanode-1
+linode_image: linode/debian12      # a cloud-init capable image (the user is made from metadata user_data)
+linode_tags: []
+linode_guard_tag: solti            # always added; absent refuses an instance without it
+linode_wait_timeout: 600
+
+# ── the token: Vault first (kv v2 path under the kv mount, field "token"), else LINODE_TOKEN ──
+linode_token_vault_path: ""        # e.g. infrastructure/linode/builder
+linode_token: >-
+  {{ lookup('community.hashi_vault.hashi_vault', 'kv/data/' ~ linode_token_vault_path ~ ':token',
+     auth_method='token', token=lookup('env', 'VAULT_TOKEN'), url=lookup('env', 'VAULT_ADDR'))
+     if linode_token_vault_path | length > 0 else lookup('env', 'LINODE_TOKEN') }}
+
+# ── first login: cloud-init makes this user (key only, passwordless sudo); root ssh off ──
+linode_ssh_user: lavender
+linode_ssh_key_file: "~/.ssh/id_ed25519.pub"
+linode_root_key_fallback: true     # also put the key on root, for when user_data isn't applied
+                                   # (cloud-init's disable_root then turns root ssh off)
+
+# ── Cloud Firewall, attached at create: inbound DROP except these ports from these addresses ──
+linode_firewall_label: "{{ linode_label }}-fw"
+linode_firewall_ports: [22]
+linode_firewall_allow_ipv4: []
+linode_firewall_allow_ipv6: []
+linode_firewall_icmp: true         # ping from the same addresses
+
+# ── DNS (optional): A + AAAA for <name>.<zone> in a Linode-hosted zone ──
+linode_dns_zone: ""                # empty: no DNS
+linode_dns_name: "{{ linode_label }}"
+linode_dns_ttl: 300
+
+# ── run state: id, addresses, firewall id (read by whoever runs next) ──
+linode_state_dir: "~/.local/state/solti-platforms/linode"
+
+linode_instance_no_log: "{{ mylab_nolog | default(true) }}"

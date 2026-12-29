@@ -1,0 +1,12 @@
+---
+galaxy_info:
+  author: jackaltx
+  description: A Linode instance with its Cloud Firewall and DNS records, from the controller
+  license: MIT
+  min_ansible_version: "2.15"
+  platforms:
+    - name: Debian
+      versions: [bookworm]
+dependencies: []
+# Needs the linode.cloud collection (and its linode_api4 Python package) and, for a Vault token,
+# community.hashi_vault.

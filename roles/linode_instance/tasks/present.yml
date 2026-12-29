@@ -1,0 +1,173 @@
+---
+# present: firewall → instance (firewall attached at create) → DNS → run state → check.
+# An existing instance is found by label and kept as it is (its type, image and region are not
+# changed); the firewall's rules are set every run, so a new allow-list address applies at once.
+
+- name: Firewall rules
+  ansible.builtin.set_fact:
+    _li_addresses: >-
+      {{ ({'ipv4': linode_firewall_allow_ipv4} if linode_firewall_allow_ipv4 | length > 0 else {})
+         | combine({'ipv6': linode_firewall_allow_ipv6} if linode_firewall_allow_ipv6 | length > 0 else {}) }}
+
+- name: Firewall inbound list
+  ansible.builtin.set_fact:
+    _li_inbound: >-
+      {{ [{'label': 'allow-tcp', 'action': 'ACCEPT', 'protocol': 'TCP',
+           'ports': linode_firewall_ports | join(','), 'addresses': _li_addresses}]
+         + ([{'label': 'allow-icmp', 'action': 'ACCEPT', 'protocol': 'ICMP', 'addresses': _li_addresses}]
+            if linode_firewall_icmp | bool else []) }}
+
+- name: Cloud Firewall
+  linode.cloud.firewall:
+    api_token: "{{ _linode_token }}"
+    label: "{{ linode_firewall_label }}"
+    state: present
+    tags: "{{ (linode_tags + [linode_guard_tag]) | unique }}"
+    devices: "{{ [{'id': _li_instance.id, 'type': 'linode'}] if _li_instance else omit }}"
+    rules:
+      inbound_policy: DROP
+      outbound_policy: ACCEPT
+      inbound: "{{ _li_inbound }}"
+      outbound: []
+  register: _li_fw
+  no_log: "{{ linode_instance_no_log }}"
+
+- name: Create the instance (costs money from here on)
+  linode.cloud.instance:
+    api_token: "{{ _linode_token }}"
+    label: "{{ linode_label }}"
+    region: "{{ linode_region }}"
+    type: "{{ linode_type }}"
+    image: "{{ linode_image }}"
+    tags: "{{ (linode_tags + [linode_guard_tag]) | unique }}"
+    firewall_id: "{{ _li_fw.firewall.id }}"
+    authorized_keys: "{{ [lookup('ansible.builtin.file', linode_ssh_key_file | expanduser)]
+                         if linode_root_key_fallback | bool else omit }}"
+    metadata:
+      user_data: "{{ lookup('ansible.builtin.template', 'user-data.yml.j2') }}"
+    booted: true
+    wait: false        # the module waits by reading /account/events, which a restricted token
+                       # may not see; the next task waits on the instance's own status instead
+    state: present
+  register: _li_created
+  when: _li_instance | length == 0
+  no_log: "{{ linode_instance_no_log }}"   # the result carries the generated root password
+
+- name: Read the instance (wait until running)
+  ansible.builtin.uri:
+    url: "https://api.linode.com/v4/linode/instances/{{ _li_instance.id | default(_li_created.instance.id) }}"
+    headers:
+      Authorization: "Bearer {{ _linode_token }}"
+  register: _li_read
+  until: _li_read.json.status | default('') == 'running'
+  retries: "{{ (linode_wait_timeout | int / 10) | int }}"
+  delay: 10
+  check_mode: false
+  no_log: "{{ linode_instance_no_log }}"
+
+- name: Addresses
+  ansible.builtin.set_fact:
+    _li_ipv4: "{{ _li_read.json.ipv4 | first }}"
+    _li_ipv6: "{{ _li_read.json.ipv6 | regex_replace('/\\d+$', '') }}"
+
+- name: DNS
+  when: linode_dns_zone | length > 0
+  block:
+    - name: Find the zone
+      ansible.builtin.uri:
+        url: https://api.linode.com/v4/domains
+        headers:
+          Authorization: "Bearer {{ _linode_token }}"
+          X-Filter: '{"domain": "{{ linode_dns_zone }}"}'
+      register: _li_zone
+      check_mode: false
+      no_log: "{{ linode_instance_no_log }}"
+
+    - name: "Check: the token sees the zone"
+      ansible.builtin.assert:
+        that: _li_zone.json.data | length == 1
+        fail_msg: "zone {{ linode_dns_zone }} not visible to this token"
+        quiet: true
+
+    - name: Read the zone's records
+      ansible.builtin.uri:
+        url: "https://api.linode.com/v4/domains/{{ _li_zone.json.data[0].id }}/records?page_size=500"
+        headers:
+          Authorization: "Bearer {{ _linode_token }}"
+      register: _li_records
+      check_mode: false
+      no_log: "{{ linode_instance_no_log }}"
+
+    - name: Records wanted, stale and missing
+      ansible.builtin.set_fact:
+        _li_zone_id: "{{ _li_zone.json.data[0].id }}"
+        _li_want: [{type: A, target: "{{ _li_ipv4 }}"}, {type: AAAA, target: "{{ _li_ipv6 }}"}]
+        _li_mine: >-
+          {{ _li_records.json.data | selectattr('name', 'equalto', linode_dns_name)
+             | selectattr('type', 'in', ['A', 'AAAA']) | list }}
+
+    - name: Delete records pointing elsewhere (an earlier build)
+      ansible.builtin.uri:
+        url: "https://api.linode.com/v4/domains/{{ _li_zone_id }}/records/{{ item.id }}"
+        method: DELETE
+        headers:
+          Authorization: "Bearer {{ _linode_token }}"
+      loop: "{{ _li_mine | rejectattr('target', 'in', _li_want | map(attribute='target') | list) | list }}"
+      loop_control:
+        label: "{{ item.type }} {{ linode_dns_name }} {{ item.target }}"
+      changed_when: true
+
+    - name: Create missing records
+      ansible.builtin.uri:
+        url: "https://api.linode.com/v4/domains/{{ _li_zone_id }}/records"
+        method: POST
+        headers:
+          Authorization: "Bearer {{ _linode_token }}"
+        body_format: json
+        body: {type: "{{ item.type }}", name: "{{ linode_dns_name }}", target: "{{ item.target }}",
+               ttl_sec: "{{ linode_dns_ttl | int }}"}
+      loop: "{{ _li_want | rejectattr('target', 'in', _li_mine | map(attribute='target') | list) | list }}"
+      loop_control:
+        label: "{{ item.type }} {{ linode_dns_name }}.{{ linode_dns_zone }} {{ item.target }}"
+      changed_when: true
+
+- name: Run state directory
+  ansible.builtin.file:
+    path: "{{ linode_state_dir | expanduser }}"
+    state: directory
+    mode: "0700"
+
+- name: Run state
+  ansible.builtin.copy:
+    dest: "{{ _li_state_file }}"
+    mode: "0600"
+    content: "{{ {'label': linode_label, 'id': _li_read.json.id, 'status': _li_read.json.status,
+                  'region': _li_read.json.region, 'type': _li_read.json.type,
+                  'ipv4': _li_ipv4, 'ipv6': _li_ipv6, 'firewall_id': _li_fw.firewall.id,
+                  'dns': (linode_dns_name ~ '.' ~ linode_dns_zone) if linode_dns_zone | length > 0 else '',
+                  'created': _li_read.json.created} | to_nice_json }}\n"
+
+- name: Firewalls attached to the instance
+  ansible.builtin.uri:
+    url: "https://api.linode.com/v4/linode/instances/{{ _li_read.json.id }}/firewalls"
+    headers:
+      Authorization: "Bearer {{ _linode_token }}"
+  register: _li_attached
+  check_mode: false
+  no_log: "{{ linode_instance_no_log }}"
+
+- name: "Check: running, tagged, behind its firewall"
+  ansible.builtin.assert:
+    that:
+      - _li_read.json.status == 'running'
+      - linode_guard_tag in _li_read.json.tags
+      - _li_fw.firewall.id in (_li_attached.json.data | map(attribute='id') | list)
+    fail_msg: "{{ linode_label }}: status {{ _li_read.json.status }}, tags {{ _li_read.json.tags }},
+      firewalls {{ _li_attached.json.data | map(attribute='label') | list }}"
+    quiet: true
+
+- name: Summary
+  ansible.builtin.debug:
+    msg: "{{ linode_label }} {{ 'created' if not _li_instance else 'already there' }}:
+      {{ _li_ipv4 }} {{ _li_ipv6 }}, firewall {{ linode_firewall_label }}
+      (ports {{ linode_firewall_ports | join(',') }}); state {{ _li_state_file }}"

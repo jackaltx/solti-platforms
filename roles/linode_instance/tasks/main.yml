@@ -1,0 +1,68 @@
+---
+# linode_instance — a Linode, its Cloud Firewall and its DNS records, from the controller.
+#
+#   ./manage-platform.sh -i inventory/hosts/<file>.yml linode_instance create   # instance_state=present
+#   ./manage-platform.sh -i inventory/hosts/<file>.yml linode_instance remove   # instance_state=absent
+#
+# The inventory file puts localhost in group linode_instance_platform with the linode_* vars.
+# present: firewall → instance (firewall attached at create) → DNS → run state → check.
+# absent:  only an instance carrying linode_guard_tag; instance → firewall → DNS → run state.
+# Creating an instance costs money: the caller decides when to run it.
+
+- name: Linode instance
+  become: false
+  delegate_to: localhost
+  block:
+    - name: Check the inputs
+      ansible.builtin.assert:
+        that:
+          - instance_state in ['present', 'absent']
+          - linode_label | length > 0
+          - instance_state == 'absent' or (linode_firewall_allow_ipv4 + linode_firewall_allow_ipv6) | length > 0
+        fail_msg: "instance_state present|absent, linode_label set, and an allow list for the firewall"
+        quiet: true
+
+    - name: Fix the token for this run
+      ansible.builtin.set_fact:
+        _linode_token: "{{ linode_token }}"
+      no_log: "{{ linode_instance_no_log }}"
+
+    - name: "Check: a token"
+      ansible.builtin.assert:
+        that: _linode_token | length > 0
+        fail_msg: "no Linode token (linode_token_vault_path + VAULT_ADDR/VAULT_TOKEN, or LINODE_TOKEN)"
+        quiet: true
+
+    - name: Find the instance by label
+      ansible.builtin.uri:
+        url: https://api.linode.com/v4/linode/instances
+        headers:
+          Authorization: "Bearer {{ _linode_token }}"
+          X-Filter: '{"label": "{{ linode_label }}"}'
+      register: _li_found
+      check_mode: false
+      no_log: "{{ linode_instance_no_log }}"
+
+    - name: Find the firewall by label
+      ansible.builtin.uri:
+        url: https://api.linode.com/v4/networking/firewalls
+        headers:
+          Authorization: "Bearer {{ _linode_token }}"
+          X-Filter: '{"label": "{{ linode_firewall_label }}"}'
+      register: _li_fw_found
+      check_mode: false
+      no_log: "{{ linode_instance_no_log }}"
+
+    - name: What exists
+      ansible.builtin.set_fact:
+        _li_instance: "{{ _li_found.json.data | first | default({}) }}"
+        _li_firewall: "{{ _li_fw_found.json.data | first | default({}) }}"
+        _li_state_file: "{{ (linode_state_dir | expanduser) ~ '/' ~ linode_label ~ '.json' }}"
+
+    - name: Present
+      ansible.builtin.include_tasks: present.yml
+      when: instance_state == 'present'
+
+    - name: Absent
+      ansible.builtin.include_tasks: absent.yml
+      when: instance_state == 'absent'

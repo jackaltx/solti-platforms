@@ -1,0 +1,81 @@
+---
+# absent: only an instance that carries linode_guard_tag. Instance → firewall → DNS → run state.
+# Each part is looked up by name, so absent also clears what a failed present left behind.
+
+- name: "Check: the instance is ours to delete"
+  ansible.builtin.assert:
+    that: not _li_instance or linode_guard_tag in _li_instance.tags
+    fail_msg: "{{ linode_label }} has no '{{ linode_guard_tag }}' tag (tags {{ _li_instance.tags | default([]) }}): not deleting"
+    quiet: true
+
+- name: Delete the instance
+  ansible.builtin.uri:
+    url: "https://api.linode.com/v4/linode/instances/{{ _li_instance.id }}"
+    method: DELETE
+    headers:
+      Authorization: "Bearer {{ _linode_token }}"
+  when: _li_instance | length > 0
+  changed_when: true
+  no_log: "{{ linode_instance_no_log }}"
+
+- name: "Check: the firewall is ours to delete"
+  ansible.builtin.assert:
+    that: not _li_firewall or linode_guard_tag in _li_firewall.tags
+    fail_msg: "firewall {{ linode_firewall_label }} has no '{{ linode_guard_tag }}' tag: not deleting"
+    quiet: true
+
+- name: Delete the firewall
+  ansible.builtin.uri:
+    url: "https://api.linode.com/v4/networking/firewalls/{{ _li_firewall.id }}"
+    method: DELETE
+    headers:
+      Authorization: "Bearer {{ _linode_token }}"
+  when: _li_firewall | length > 0
+  changed_when: true
+  no_log: "{{ linode_instance_no_log }}"
+
+- name: DNS
+  when: linode_dns_zone | length > 0
+  block:
+    - name: Find the zone
+      ansible.builtin.uri:
+        url: https://api.linode.com/v4/domains
+        headers:
+          Authorization: "Bearer {{ _linode_token }}"
+          X-Filter: '{"domain": "{{ linode_dns_zone }}"}'
+      register: _li_zone
+      check_mode: false
+      no_log: "{{ linode_instance_no_log }}"
+
+    - name: Read the zone's records
+      ansible.builtin.uri:
+        url: "https://api.linode.com/v4/domains/{{ _li_zone.json.data[0].id }}/records?page_size=500"
+        headers:
+          Authorization: "Bearer {{ _linode_token }}"
+      register: _li_records
+      when: _li_zone.json.data | length == 1
+      check_mode: false
+      no_log: "{{ linode_instance_no_log }}"
+
+    - name: Delete the A and AAAA records
+      ansible.builtin.uri:
+        url: "https://api.linode.com/v4/domains/{{ _li_zone.json.data[0].id }}/records/{{ item.id }}"
+        method: DELETE
+        headers:
+          Authorization: "Bearer {{ _linode_token }}"
+      loop: >-
+        {{ (_li_records.json.data | default([])) | selectattr('name', 'equalto', linode_dns_name)
+           | selectattr('type', 'in', ['A', 'AAAA']) | list }}
+      loop_control:
+        label: "{{ item.type }} {{ linode_dns_name }} {{ item.target }}"
+      changed_when: true
+
+- name: Run state gone
+  ansible.builtin.file:
+    path: "{{ _li_state_file }}"
+    state: absent
+
+- name: Summary
+  ansible.builtin.debug:
+    msg: "{{ linode_label }}: {{ 'deleted' if _li_instance else 'no instance' }};
+      firewall {{ 'deleted' if _li_firewall else 'none' }}"
