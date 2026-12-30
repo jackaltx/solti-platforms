@@ -29,6 +29,7 @@ linode_root_key_fallback: true     # also put the key on root, for when user_dat
 # ── Cloud Firewall, attached at create: inbound DROP except these ports from these addresses ──
 linode_firewall_label: "{{ linode_label }}-fw"
 linode_firewall_ports: [22]
+linode_firewall_udp_ports: []      # e.g. [51820] for a WireGuard server; same addresses as TCP
 linode_firewall_allow_ipv4: []
 linode_firewall_allow_ipv6: []
 linode_firewall_icmp: true         # ping from the same addresses

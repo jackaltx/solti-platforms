@@ -24,6 +24,9 @@
     _li_inbound: >-
       {{ [{'label': 'allow-tcp', 'action': 'ACCEPT', 'protocol': 'TCP',
            'ports': linode_firewall_ports | join(','), 'addresses': _li_addresses}]
+         + ([{'label': 'allow-udp', 'action': 'ACCEPT', 'protocol': 'UDP',
+              'ports': linode_firewall_udp_ports | join(','), 'addresses': _li_addresses}]
+            if linode_firewall_udp_ports | length > 0 else [])
          + ([{'label': 'allow-icmp', 'action': 'ACCEPT', 'protocol': 'ICMP', 'addresses': _li_addresses}]
             if linode_firewall_icmp | bool else []) }}
 
