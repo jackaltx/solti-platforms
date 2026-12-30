@@ -33,29 +33,36 @@
   no_log: "{{ linode_instance_no_log }}"
 
 - name: Create the instance (costs money from here on)
-  linode.cloud.instance:
-    api_token: "{{ _linode_token }}"
-    label: "{{ linode_label }}"
-    region: "{{ linode_region }}"
-    type: "{{ linode_type }}"
-    image: "{{ linode_image }}"
-    tags: "{{ (linode_tags + [linode_guard_tag]) | unique }}"
-    firewall_id: "{{ _li_fw.firewall.id }}"
-    authorized_keys: "{{ [lookup('ansible.builtin.file', linode_ssh_key_file | expanduser)]
-                         if linode_root_key_fallback | bool else omit }}"
-    metadata:
-      user_data: "{{ lookup('ansible.builtin.template', 'user-data.yml.j2') }}"
-    booted: true
-    wait: false        # the module waits by reading /account/events, which a restricted token
-                       # may not see; the next task waits on the instance's own status instead
-    state: present
+  # The API directly, not linode.cloud.instance: that module reads /account/events while it
+  # creates (even with wait: false), which a restricted token can't (401, after the instance is
+  # made). Root's password is random and never kept: root SSH is off, the key is the way in.
+  ansible.builtin.uri:
+    url: https://api.linode.com/v4/linode/instances
+    method: POST
+    headers:
+      Authorization: "Bearer {{ _linode_token }}"
+    body_format: json
+    body:
+      label: "{{ linode_label }}"
+      region: "{{ linode_region }}"
+      type: "{{ linode_type }}"
+      image: "{{ linode_image }}"
+      tags: "{{ (linode_tags + [linode_guard_tag]) | unique }}"
+      firewall_id: "{{ _li_fw.firewall.id }}"
+      root_pass: "{{ lookup('ansible.builtin.password', '/dev/null', length=40, chars=['ascii_letters', 'digits']) }}"
+      authorized_keys: "{{ [lookup('ansible.builtin.file', linode_ssh_key_file | expanduser)]
+                           if linode_root_key_fallback | bool else [] }}"
+      metadata:
+        user_data: "{{ lookup('ansible.builtin.template', 'user-data.yml.j2') | b64encode }}"
+      booted: true
   register: _li_created
+  changed_when: true
   when: _li_instance | length == 0
-  no_log: "{{ linode_instance_no_log }}"   # the result carries the generated root password
+  no_log: "{{ linode_instance_no_log }}"
 
 - name: Read the instance (wait until running)
   ansible.builtin.uri:
-    url: "https://api.linode.com/v4/linode/instances/{{ _li_instance.id | default(_li_created.instance.id) }}"
+    url: "https://api.linode.com/v4/linode/instances/{{ _li_instance.id | default(_li_created.json.id) }}"
     headers:
       Authorization: "Bearer {{ _linode_token }}"
   register: _li_read
