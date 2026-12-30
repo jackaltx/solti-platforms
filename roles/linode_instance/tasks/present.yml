@@ -3,6 +3,16 @@
 # An existing instance is found by label and kept as it is (its type, image and region are not
 # changed); the firewall's rules are set every run, so a new allow-list address applies at once.
 
+- name: Under --check with no instance, say so and stop this host (nothing exists to check)
+  when: ansible_check_mode and _li_instance | length == 0
+  block:
+    - name: Would create
+      ansible.builtin.debug:
+        msg: "--check: no instance {{ linode_label }}; present would create it, its firewall and DNS"
+
+    - name: End this host
+      ansible.builtin.meta: end_host
+
 - name: Firewall rules
   ansible.builtin.set_fact:
     _li_addresses: >-

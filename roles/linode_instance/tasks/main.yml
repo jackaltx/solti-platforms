@@ -5,6 +5,9 @@
 #   ./manage-platform.sh -i inventory/hosts/<file>.yml linode_instance remove   # instance_state=absent
 #
 # The inventory file puts localhost in group linode_instance_platform with the linode_* vars.
+# Or a playbook includes the role on the server's own host (its linode_* vars there): every task
+# here is delegated to the controller. Facts left for the caller: _li_instance (before), _li_ipv4,
+# _li_ipv6, _li_read (the instance), _linode_token (no_log).
 # present: firewall → instance (firewall attached at create) → DNS → run state → check.
 # absent:  only an instance carrying linode_guard_tag; instance → firewall → DNS → run state.
 # Creating an instance costs money: the caller decides when to run it.
